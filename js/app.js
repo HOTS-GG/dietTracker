@@ -19,6 +19,7 @@ import {
 import { matchIndex, normalize } from './hangul.js';
 import { loadState, saveState, defaultState, exportJson, importJson, todayKey, shiftKey, formatDate, shortDate } from './store.js';
 import { ringSvg, columnChart, lineChart } from './charts.js';
+import { toCsv, buildDetailRows, buildDailyRows, exportCounts, firstRecordDay } from './export.js';
 
 // ── 공통 도우미 ─────────────────────────────────────────────
 
@@ -49,6 +50,7 @@ const ICON = {
   search: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>',
   warn: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l9 16H3z"/><path d="M12 10v4.5M12 17.2v.3"/></svg>',
   info: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.3"/></svg>',
+  download: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19.5h14"/></svg>',
   calendar: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5.5" width="16" height="14.5" rx="3"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/></svg>',
 };
 
@@ -274,8 +276,11 @@ function viewStats() {
 
   return `<header class="page-head">
     <h1>통계</h1>
-    <div class="seg-ctl" role="group" aria-label="기간">
-      ${[7, 30].map((r) => `<button type="button" data-action="range" data-range="${r}" aria-pressed="${ui.range === r}">최근 ${r}일</button>`).join('')}
+    <div class="head-tools">
+      <div class="seg-ctl" role="group" aria-label="기간">
+        ${[7, 30].map((r) => `<button type="button" data-action="range" data-range="${r}" aria-pressed="${ui.range === r}">최근 ${r}일</button>`).join('')}
+      </div>
+      <button type="button" class="btn soft sm" data-action="open-export">${ICON.download}내보내기</button>
     </div>
   </header>
   <div class="tiles">
@@ -486,7 +491,7 @@ function settingsHtml() {
     <div class="setting col">
       <span class="setting-label">데이터 <small>기록은 이 기기의 브라우저에만 저장돼요</small></span>
       <div class="btn-row">
-        <button type="button" class="btn soft sm" data-action="export">백업 파일 내보내기</button>
+        <button type="button" class="btn soft sm" data-action="open-export">${ICON.download}기록 내보내기</button>
         <button type="button" class="btn soft sm" data-action="import">백업 불러오기</button>
         <button type="button" class="btn soft sm danger" data-action="reset">모든 기록 지우기</button>
       </div>
@@ -888,6 +893,132 @@ function submitCustom(form) {
   pickFood(food);
 }
 
+// ── 내보내기 대화상자 ───────────────────────────────────────
+
+const EXPORT_FORMATS = [
+  { id: 'detail', label: '음식별 기록 (CSV)', desc: '먹은 음식 하나가 한 줄 — 엑셀·구글 시트에서 바로 열려요', mime: 'text/csv' },
+  { id: 'daily', label: '일별 요약 (CSV)', desc: '하루 합계, 끼니별 열량, 체중', mime: 'text/csv' },
+  { id: 'backup', label: '전체 백업 (JSON)', desc: '다른 기기로 옮기거나 복원할 때 — 내 정보·내 음식까지 모두 포함', mime: 'application/json' },
+];
+const EXPORT_PERIODS = [
+  { id: '7', label: '7일' },
+  { id: '30', label: '30일' },
+  { id: 'all', label: '전체' },
+  { id: 'custom', label: '직접 선택' },
+];
+const ex = { format: 'detail', period: '30', from: '', to: '' };
+
+function exportRange() {
+  const today = todayKey();
+  if (ex.period === 'all') return { from: firstRecordDay(state) || today, to: today };
+  if (ex.period === 'custom') {
+    let from = ex.from || today;
+    let to = ex.to || today;
+    if (from > to) [from, to] = [to, from];
+    return { from, to: to > today ? today : to };
+  }
+  return { from: shiftKey(today, -(Number(ex.period) - 1)), to: today };
+}
+
+/** 지금 선택대로 내보낼 파일. 내보낼 기록이 없으면 null */
+function buildExportFile() {
+  if (ex.format === 'backup') return { name: `diet-tracker-backup-${todayKey()}.json`, mime: 'application/json', text: exportJson(state) };
+  const { from, to } = exportRange();
+  const c = exportCounts(state, from, to);
+  if (ex.format === 'detail') {
+    if (!c.entries) return null;
+    return { name: `diet-log_${from}_${to}.csv`, mime: 'text/csv', text: toCsv(buildDetailRows(state, from, to)) };
+  }
+  if (!c.days && !c.weights) return null;
+  return { name: `diet-daily_${from}_${to}.csv`, mime: 'text/csv', text: toCsv(buildDailyRows(state, from, to, state.profile ? targets().kcal : null)) };
+}
+
+function downloadFile({ name, mime, text }) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: `${mime};charset=utf-8` }));
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+// 휴대폰에서는 파일을 메신저·메일·파일 앱으로 바로 보낼 수 있게 공유 시트도 제공
+function canShareFile(mime, name) {
+  try {
+    return !!navigator.canShare?.({ files: [new File(['x'], name, { type: mime })] });
+  } catch {
+    return false;
+  }
+}
+
+function exportDialogHtml() {
+  const today = todayKey();
+  return `<form id="export-form" class="dlg-form" novalidate>
+    <div class="dlg-head">
+      <h1 id="export-dlg-title">기록 내보내기</h1>
+      <button type="button" class="icon-btn" data-action="close-dialog" aria-label="닫기">${ICON.close}</button>
+    </div>
+    <div class="dlg-body">
+      <fieldset>
+        <legend>형식</legend>
+        <div class="choice-list">
+          ${EXPORT_FORMATS.map((f) => `<label class="choice block"><input type="radio" name="format" value="${f.id}" ${f.id === ex.format ? 'checked' : ''} ${f.id === ex.format && !TOUCH ? 'autofocus' : ''}><span><b>${f.label}</b><small>${f.desc}</small></span></label>`).join('')}
+        </div>
+      </fieldset>
+      <fieldset id="export-period">
+        <legend>기간</legend>
+        <div class="meal-seg" role="radiogroup" aria-label="기간">
+          ${EXPORT_PERIODS.map((p) => `<label><input type="radio" name="period" value="${p.id}" ${p.id === ex.period ? 'checked' : ''}><span>${p.label}</span></label>`).join('')}
+        </div>
+        <div class="field-row" id="export-custom">
+          <label class="field"><span>시작일</span><input type="date" name="from" value="${ex.from}" max="${today}"></label>
+          <label class="field"><span>종료일</span><input type="date" name="to" value="${ex.to}" max="${today}"></label>
+        </div>
+      </fieldset>
+      <p class="export-summary" id="export-summary" role="status" aria-live="polite"></p>
+    </div>
+    <div class="dlg-foot">
+      <button type="button" class="btn soft" id="export-share" data-action="share-export" hidden>공유</button>
+      <button type="submit" class="btn primary" id="export-submit">${ICON.download}내려받기</button>
+    </div>
+  </form>`;
+}
+
+function updateExportUi() {
+  const backup = ex.format === 'backup';
+  $('#export-period').hidden = backup;
+  $('#export-custom').hidden = ex.period !== 'custom';
+  const { from, to } = exportRange();
+  const c = exportCounts(state, from, to);
+  const file = buildExportFile();
+  let text;
+  if (backup) {
+    const total = exportCounts(state, '0000-00-00', '9999-99-99');
+    text = `식단을 기록한 날 ${num(total.days)}일, 체중 기록 ${num(total.weights)}개, 내 음식 ${num(state.customFoods.length)}개와 내 정보를 한 파일에 담아요. "백업 불러오기"로 복원할 수 있어요.`;
+  } else if (!file) {
+    text = '이 기간에는 내보낼 기록이 없어요.';
+  } else {
+    const range = from === to ? formatDate(from) : `${formatDate(from, { weekday: false })} ~ ${formatDate(to, { weekday: false })}`;
+    text = ex.format === 'detail' ? `${range} · 식단을 기록한 날 ${num(c.days)}일 · 음식 ${num(c.entries)}개` : `${range} · 식단을 기록한 날 ${num(c.days)}일 · 체중 기록 ${num(c.weights)}개`;
+  }
+  $('#export-summary').textContent = text;
+  $('#export-summary').classList.toggle('is-empty', !file);
+  $('#export-submit').disabled = !file;
+  const fmt = EXPORT_FORMATS.find((f) => f.id === ex.format);
+  $('#export-share').hidden = !file || !TOUCH || !canShareFile(fmt.mime, file.name);
+}
+
+function openExport() {
+  const today = todayKey();
+  if (!ex.to) ex.to = today;
+  if (!ex.from) ex.from = shiftKey(today, -29);
+  const dlg = $('#dlg-export');
+  dlg.innerHTML = exportDialogHtml();
+  updateExportUi();
+  dlg.showModal();
+}
+
 // ── 확인 대화상자 ───────────────────────────────────────────
 
 function confirmDialog({ title, body, okLabel }) {
@@ -1033,19 +1164,21 @@ const actions = {
     persist();
     render();
   },
-  export: () => {
-    const blob = new Blob([exportJson(state)], { type: 'application/json' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `diet-tracker-backup-${todayKey()}.json`;
-    document.body.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  'open-export': () => openExport(),
+  'share-export': async () => {
+    const file = buildExportFile();
+    if (!file) return;
+    try {
+      await navigator.share({ files: [new File([file.text], file.name, { type: file.mime })], title: '식단일기 기록' });
+      $('#dlg-export').close();
+    } catch (err) {
+      // 사용자가 공유 창을 닫은 경우(AbortError)는 그대로 둠
+      if (err?.name !== 'AbortError') $('#export-summary').textContent = '이 기기에서는 공유할 수 없어요. "내려받기"를 이용해 주세요.';
+    }
   },
   import: () => $('#import-file').click(),
   reset: async () => {
-    const ok = await confirmDialog({ title: '모든 기록 지우기', body: '내 정보, 식단·체중 기록, 내 음식이 모두 지워지고 되돌릴 수 없어요. 필요하면 먼저 백업 파일을 내보내세요.', okLabel: '모두 지우기' });
+    const ok = await confirmDialog({ title: '모든 기록 지우기', body: '내 정보, 식단·체중 기록, 내 음식이 모두 지워지고 되돌릴 수 없어요. 필요하면 먼저 "기록 내보내기"에서 전체 백업을 받아 두세요.', okLabel: '모두 지우기' });
     if (!ok) return;
     state = defaultState();
     persist();
@@ -1085,6 +1218,10 @@ document.addEventListener('input', (e) => {
   } else if (t.form?.id === 'profile-form') {
     $('#profile-error').hidden = true;
     updateProfilePreview();
+  } else if (t.form?.id === 'export-form') {
+    if (t.name === 'format' || t.name === 'period') ex[t.name] = t.value;
+    else if ((t.name === 'from' || t.name === 'to') && t.value) ex[t.name] = t.value;
+    updateExportUi();
   }
 });
 
@@ -1117,6 +1254,13 @@ document.addEventListener('submit', (e) => {
   if (form.method === 'dialog') return;
   e.preventDefault();
   if (form.id === 'amount-form') submitAmount();
+  else if (form.id === 'export-form') {
+    const file = buildExportFile();
+    if (!file) return;
+    downloadFile(file);
+    $('#dlg-export').close();
+    notify(`${file.name} 파일을 내려받았어요.`);
+  }
   else if (form.id === 'custom-form') submitCustom(form);
   else if (form.id === 'profile-form') {
     const p = readProfileForm(form);

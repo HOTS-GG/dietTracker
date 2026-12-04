@@ -1,5 +1,5 @@
 // 오프라인 지원: 온라인일 때는 항상 최신 파일을 받고, 연결이 없을 때만 저장해 둔 사본을 사용합니다.
-const CACHE = 'diet-tracker-v1';
+const CACHE = 'diet-tracker-v2';
 const ASSETS = [
   './',
   './index.html',
@@ -10,6 +10,7 @@ const ASSETS = [
   './js/hangul.js',
   './js/store.js',
   './js/charts.js',
+  './js/export.js',
   './manifest.webmanifest',
   './icons/icon.svg',
   './icons/icon-192.png',

@@ -121,3 +121,65 @@ test('한글 검색: 초성·입력 중 글자·부분 일치', () => {
   assert.equal(matchIndex(t, '된장'), -1);
   assert.equal(matchIndex(normalize('토마토 파스타'), '파스'), 3);
 });
+
+// ── 내보내기 ──
+import { toCsv, buildDetailRows, buildDailyRows, exportCounts, firstRecordDay, loggedDays } from '../js/export.js';
+
+const food = (name) => FOODS.find((f) => f.name === name);
+const entry = (meal, name, qty = 1) => {
+  const f = food(name);
+  return { id: `${meal}-${name}`, meal, fid: f.id, name: f.name, cat: f.cat, unitN: f.unitN, unit: f.unit, grams: f.grams, qty, per: f.per };
+};
+const sample = {
+  log: {
+    '2026-12-01': [entry('dinner', '김치찌개'), entry('breakfast', '쌀밥', 0.5)],
+    '2026-12-03': [entry('lunch', '후라이드 치킨', 1.5)],
+    '2026-12-04': [],
+  },
+  weights: { '2026-12-02': 62.4, '2026-12-03': 62.1 },
+};
+
+test('내보내기: 기간 안의 기록만 세고, 빈 날은 제외', () => {
+  assert.deepEqual(loggedDays(sample, '2026-12-01', '2026-12-04'), ['2026-12-01', '2026-12-03']);
+  assert.deepEqual(exportCounts(sample, '2026-12-01', '2026-12-04'), { days: 2, entries: 3, weights: 2 });
+  assert.deepEqual(exportCounts(sample, '2026-12-02', '2026-12-02'), { days: 0, entries: 0, weights: 1 });
+  assert.equal(firstRecordDay(sample), '2026-12-01');
+  assert.equal(firstRecordDay({ log: {}, weights: {} }), null);
+});
+
+test('내보내기: 음식별 기록은 끼니 순서로, 양에 맞춰 계산', () => {
+  const rows = buildDetailRows(sample, '2026-12-01', '2026-12-04');
+  assert.equal(rows.length, 4);
+  assert.equal(rows[0][0], '날짜');
+  // 12/1: 아침(쌀밥 0.5공기)이 저녁(김치찌개)보다 먼저
+  assert.deepEqual(rows[1], ['2026-12-01', '화', '아침', '쌀밥', '한식', 0.5, '공기', 105, 155, 34, 2.8, 0.3, 0, 3]);
+  assert.equal(rows[2][3], '김치찌개');
+  // 2조각 기준 음식을 1.5배 → 3조각
+  assert.deepEqual(rows[3].slice(2, 9), ['점심', '후라이드 치킨', '분식·패스트푸드', 3, '조각', 225, 600]);
+});
+
+test('내보내기: 일별 요약은 합계·끼니별 열량·체중을 한 줄로', () => {
+  const rows = buildDailyRows(sample, '2026-12-01', '2026-12-04', 1500);
+  assert.deepEqual(rows.map((r) => r[0]), ['날짜', '2026-12-01', '2026-12-02', '2026-12-03']);
+  const d1 = rows[1];
+  assert.equal(d1[2], 395); // 155 + 240
+  assert.equal(d1[4], 395 - 1500);
+  assert.deepEqual(d1.slice(10, 14), [155, 0, 240, 0]);
+  assert.equal(d1[14], 2);
+  assert.equal(d1[15], '');
+  // 체중만 기록한 날
+  assert.equal(rows[2][2], '');
+  assert.equal(rows[2][15], 62.4);
+  assert.equal(rows[3][15], 62.1);
+});
+
+test('내보내기: CSV는 BOM·CRLF, 쉼표·따옴표 처리, 수식 실행 방지', () => {
+  const csv = toCsv([
+    ['이름', '값'],
+    ['엄마표 "특제" 샐러드, 대', 12.5],
+    ['=HYPERLINK("http://x")', -3],
+  ]);
+  assert.ok(csv.startsWith('﻿이름,값\r\n'));
+  assert.ok(csv.includes('"엄마표 ""특제"" 샐러드, 대",12.5\r\n'));
+  assert.ok(csv.includes(`"'=HYPERLINK(""http://x"")",-3\r\n`)); // 문자열은 ' 를 붙여 수식으로 해석되지 않게, 숫자 -3은 그대로
+});

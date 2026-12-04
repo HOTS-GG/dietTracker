@@ -473,6 +473,11 @@ body.is-onboarding .shell {
   color: var(--ink-2);
   max-width: 60ch;
 }
+.head-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 .card {
   padding: 20px;
   border-radius: 20px;
@@ -1706,6 +1711,27 @@ dialog::backdrop {
   border-top: 1px solid var(--line);
   font-size: 0.8125rem;
   color: var(--ink-2);
+}
+
+.dlg-body .field > input[type='date'] {
+  appearance: none;
+  -webkit-appearance: none;
+  min-width: 0;
+  color: var(--ink);
+}
+#export-period > .field-row {
+  margin-top: 12px;
+}
+.export-summary {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--well);
+  font-size: 0.875rem;
+  color: var(--ink-2);
+}
+.export-summary.is-empty {
+  background: var(--warn-bg);
+  color: var(--ink);
 }
 
 .confirm {
