@@ -1,0 +1,16 @@
+{
+  "name": "식단일기 — 칼로리·영양소 기록",
+  "short_name": "식단일기",
+  "description": "먹은 양만큼 열량과 탄수화물·단백질·지방을 자동으로 계산해 주는 다이어트 식단 기록 앱",
+  "lang": "ko",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f4f6f3",
+  "theme_color": "#17201b",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}
